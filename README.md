@@ -68,4 +68,3 @@ The kernel draws text directly to the framebuffer and reads Set 1 scancodes from
 - The boot protocol definitions come from the [Limine protocol repository](https://github.com/Limine-Bootloader/limine-protocol).
 - The bootloader files come from the [Limine v12.11.3 binary release](https://github.com/Limine-Bootloader/Limine/releases/tag/v12.11.3). Its license and third-party notices are in `third_party/`.
 - The bitmap font is from [font8x8](https://github.com/dhepper/font8x8) and is public domain.
-

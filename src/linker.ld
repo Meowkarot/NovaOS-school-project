@@ -39,4 +39,3 @@ SECTIONS
         *(.note .note.*)
     }
 }
-

@@ -691,4 +691,3 @@ struct limine_entropy_request {
 #endif
 
 #endif
-
