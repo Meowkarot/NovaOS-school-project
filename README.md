@@ -1,0 +1,71 @@
+# Nova OS
+
+Nova OS is a small, 64-bit operating system project for a school demonstration. It boots to a colorful command prompt and accepts keyboard commands. The kernel is written in C and starts through the Limine bootloader.
+
+## Run it now
+
+The ready-to-boot image is `NovaOS.iso`.
+
+### VirtualBox
+
+1. Open VirtualBox and choose **New**.
+2. Name it **Nova OS**, select **Linux** and **Other Linux (64-bit)**.
+3. Give it 128 MB of memory. Attach `NovaOS.iso` as the optical disk.
+4. Open **Settings → System → Motherboard**, turn on **Enable EFI**, and put **Optical** first in the boot order.
+5. Start the virtual machine. When the prompt appears, type `help` and press Enter.
+
+The project uses the PS/2-compatible keyboard emulation provided by VirtualBox. Secure Boot should be off.
+
+### USB stick
+
+Use Rufus to write `NovaOS.iso` to an empty USB stick. Choose **GPT** and **UEFI (non-CSM)**. If Rufus asks whether to use ISO mode or DD mode, choose **ISO mode**. Then boot the computer from the USB stick using its one-time boot menu. UEFI mode must be enabled and Secure Boot turned off.
+
+Writing an image erases the selected USB stick, so double-check the drive name before starting. A USB keyboard works only when the computer firmware exposes it as a PS/2-compatible keyboard; the VirtualBox instructions above are the most reliable demo setup.
+
+## Build from source on Windows
+
+The image above is already built, so these steps are only needed if you change the source.
+
+1. Install Python 3.10 or newer.
+2. Open PowerShell in this folder.
+3. Run:
+
+   ```powershell
+   .\build.ps1
+   ```
+
+The script downloads the pinned Clang/LLD toolchain and PyCdlib into the local `tools` folder, builds the kernel, and writes a new `NovaOS.iso`. No system-wide compiler installation is needed. Internet access is needed the first time.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `HELP` | Lists commands |
+| `ABOUT` | Explains the project and boot process |
+| `ECHO HELLO` | Prints a message |
+| `COLOR BLUE` | Changes the prompt text color; also accepts `GREEN`, `ORANGE`, and `WHITE` |
+| `CLEAR` | Clears the prompt area |
+| `REBOOT` | Restarts the computer or virtual machine |
+| `HALT` | Stops the kernel; close the virtual machine to exit |
+
+The kernel draws text directly to the framebuffer and reads Set 1 scancodes from the PS/2 keyboard controller. It is intentionally small: it does not yet include a disk filesystem, networking, or multitasking.
+
+## Project files
+
+- `src/kernel.c` — framebuffer text screen, keyboard input, and shell commands
+- `src/linker.ld` — places the kernel where Limine expects it
+- `include/limine.h` — Limine boot protocol definitions
+- `include/std*.h` — small freestanding C headers used by the kernel
+- `include/font8x8_basic.h` — public-domain 8×8 font data
+- `limine.conf` — boot menu configuration
+- `build.ps1` — Windows build script
+- `make_iso.py` — creates the UEFI ISO
+- `third_party/` — the Limine UEFI boot files and their license notices
+
+## References and credits
+
+- The C kernel layout and Limine request setup follow the structure of the [official Limine C template](https://github.com/Limine-Bootloader/limine-c-template).
+- The boot protocol definitions come from the [Limine protocol repository](https://github.com/Limine-Bootloader/limine-protocol).
+- The bootloader files come from the [Limine v12.11.3 binary release](https://github.com/Limine-Bootloader/Limine/releases/tag/v12.11.3). Its license and third-party notices are in `third_party/`.
+- The bitmap font is from [font8x8](https://github.com/dhepper/font8x8) and is public domain.
+
