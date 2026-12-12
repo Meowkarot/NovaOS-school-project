@@ -1,0 +1,452 @@
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "font8x8_basic.h"
+#include "limine.h"
+
+#define COLOR_BG       0x0b1220u
+#define COLOR_PANEL    0x131f32u
+#define COLOR_WHITE    0xe8eef7u
+#define COLOR_MUTED    0x8fa1b8u
+#define COLOR_TEAL     0x42d6c3u
+#define COLOR_BLUE     0x75a7ffu
+#define COLOR_ORANGE   0xffb86bu
+
+#define CELL_WIDTH 8u
+#define CELL_HEIGHT 16u
+#define TERM_LEFT 32u
+#define TERM_TOP 144u
+#define FOOTER_HEIGHT 30u
+#define INPUT_CAPACITY 96u
+
+__attribute__((used, section(".limine_requests")))
+static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(6);
+
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_framebuffer_request framebuffer_request = {
+    .id = LIMINE_FRAMEBUFFER_REQUEST_ID,
+    .revision = 0
+};
+
+__attribute__((used, section(".limine_requests_start")))
+static volatile uint64_t limine_requests_start_marker[] = LIMINE_REQUESTS_START_MARKER;
+
+__attribute__((used, section(".limine_requests_end")))
+static volatile uint64_t limine_requests_end_marker[] = LIMINE_REQUESTS_END_MARKER;
+
+static struct limine_framebuffer *framebuffer;
+static uint32_t text_color = COLOR_WHITE;
+static uint32_t cursor_x;
+static uint32_t cursor_y;
+static uint32_t input_limit;
+static char command_line[INPUT_CAPACITY];
+static size_t command_length;
+
+static void halt_cpu(void) {
+    for (;;) {
+        __asm__ volatile ("cli; hlt" ::: "memory");
+    }
+}
+
+static uint8_t inb(uint16_t port) {
+    uint8_t value;
+    __asm__ volatile ("inb %1, %0" : "=a"(value) : "Nd"(port));
+    return value;
+}
+
+static void outb(uint16_t port, uint8_t value) {
+    __asm__ volatile ("outb %0, %1" :: "a"(value), "Nd"(port));
+}
+
+static uint32_t color_channel(uint8_t value, uint8_t size, uint8_t shift) {
+    uint32_t max_value = ((uint32_t)1u << size) - 1u;
+    return ((uint32_t)value * max_value / 255u) << shift;
+}
+
+static uint32_t make_pixel(uint32_t rgb) {
+    uint8_t red = (uint8_t)(rgb >> 16);
+    uint8_t green = (uint8_t)(rgb >> 8);
+    uint8_t blue = (uint8_t)rgb;
+
+    return color_channel(red, framebuffer->red_mask_size, framebuffer->red_mask_shift)
+         | color_channel(green, framebuffer->green_mask_size, framebuffer->green_mask_shift)
+         | color_channel(blue, framebuffer->blue_mask_size, framebuffer->blue_mask_shift);
+}
+
+static void draw_pixel(uint32_t x, uint32_t y, uint32_t pixel) {
+    if (x >= framebuffer->width || y >= framebuffer->height) {
+        return;
+    }
+
+    uint8_t *row = (uint8_t *)framebuffer->address + (size_t)y * (size_t)framebuffer->pitch;
+    ((uint32_t *)row)[x] = pixel;
+}
+
+static void fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color) {
+    uint32_t pixel = make_pixel(color);
+    uint32_t max_x = x + width;
+    uint32_t max_y = y + height;
+
+    if (max_x > framebuffer->width) max_x = (uint32_t)framebuffer->width;
+    if (max_y > framebuffer->height) max_y = (uint32_t)framebuffer->height;
+
+    for (uint32_t row = y; row < max_y; row++) {
+        uint8_t *destination = (uint8_t *)framebuffer->address + (size_t)row * (size_t)framebuffer->pitch;
+        uint32_t *pixels = (uint32_t *)destination;
+        for (uint32_t column = x; column < max_x; column++) {
+            pixels[column] = pixel;
+        }
+    }
+}
+
+static void draw_char_at(uint32_t x, uint32_t y, char value, uint32_t foreground, uint32_t background) {
+    uint8_t character = (uint8_t)value;
+    if (character > 127u) character = '?';
+
+    const uint8_t *glyph = (const uint8_t *)font8x8_basic[character];
+    uint32_t foreground_pixel = make_pixel(foreground);
+    uint32_t background_pixel = make_pixel(background);
+
+    for (uint32_t row = 0; row < 8; row++) {
+        uint8_t bits = glyph[row];
+        for (uint32_t column = 0; column < 8; column++) {
+            uint32_t pixel = (bits & (uint8_t)(1u << column)) ? foreground_pixel : background_pixel;
+            draw_pixel(x + column, y + row * 2u, pixel);
+            draw_pixel(x + column, y + row * 2u + 1u, pixel);
+        }
+    }
+}
+
+static void draw_text_at(uint32_t x, uint32_t y, const char *text, uint32_t foreground, uint32_t background) {
+    while (*text != '\0') {
+        draw_char_at(x, y, *text, foreground, background);
+        x += CELL_WIDTH;
+        text++;
+    }
+}
+
+static uint32_t terminal_bottom(void) {
+    if (framebuffer->height <= FOOTER_HEIGHT + CELL_HEIGHT) {
+        return (uint32_t)framebuffer->height;
+    }
+    return (uint32_t)framebuffer->height - FOOTER_HEIGHT;
+}
+
+static void scroll_terminal(void) {
+    uint32_t bottom = terminal_bottom();
+    uint32_t amount = CELL_HEIGHT;
+
+    if (bottom <= TERM_TOP + amount) {
+        cursor_y = TERM_TOP;
+        return;
+    }
+
+    for (uint32_t y = TERM_TOP; y + amount < bottom; y++) {
+        uint8_t *destination = (uint8_t *)framebuffer->address + (size_t)y * (size_t)framebuffer->pitch;
+        uint8_t *source = destination + (size_t)amount * (size_t)framebuffer->pitch;
+        for (uint32_t x = 0; x < framebuffer->width * 4u; x++) {
+            destination[x] = source[x];
+        }
+    }
+
+    fill_rect(0, bottom - amount, (uint32_t)framebuffer->width, amount, COLOR_BG);
+    cursor_y = bottom - amount;
+}
+
+static void terminal_newline(void) {
+    cursor_x = TERM_LEFT;
+    cursor_y += CELL_HEIGHT;
+    if (cursor_y + CELL_HEIGHT > terminal_bottom()) {
+        scroll_terminal();
+    }
+}
+
+static void terminal_put(char value) {
+    if (value == '\n') {
+        terminal_newline();
+        return;
+    }
+    if (value == '\r') {
+        return;
+    }
+
+    uint32_t right_edge = (uint32_t)framebuffer->width - 24u;
+    if (cursor_x + CELL_WIDTH > right_edge) {
+        terminal_newline();
+    }
+
+    draw_char_at(cursor_x, cursor_y, value, text_color, COLOR_BG);
+    cursor_x += CELL_WIDTH;
+}
+
+static void terminal_write(const char *text) {
+    while (*text != '\0') {
+        terminal_put(*text++);
+    }
+}
+
+static void terminal_line(const char *text) {
+    terminal_write(text);
+    terminal_put('\n');
+}
+
+static void clear_terminal(void) {
+    uint32_t bottom = terminal_bottom();
+    if (bottom > TERM_TOP) {
+        fill_rect(0, TERM_TOP, (uint32_t)framebuffer->width, bottom - TERM_TOP, COLOR_BG);
+    }
+    cursor_x = TERM_LEFT;
+    cursor_y = TERM_TOP;
+}
+
+static bool text_equals(const char *left, const char *right) {
+    while (*left != '\0' && *right != '\0') {
+        char a = *left++;
+        char b = *right++;
+        if (a >= 'a' && a <= 'z') a = (char)(a - 'a' + 'A');
+        if (b >= 'a' && b <= 'z') b = (char)(b - 'a' + 'A');
+        if (a != b) return false;
+    }
+    return *left == '\0' && *right == '\0';
+}
+
+static bool text_starts_with(const char *text, const char *prefix) {
+    while (*prefix != '\0') {
+        char a = *text++;
+        char b = *prefix++;
+        if (a >= 'a' && a <= 'z') a = (char)(a - 'a' + 'A');
+        if (b >= 'a' && b <= 'z') b = (char)(b - 'a' + 'A');
+        if (a != b) return false;
+    }
+    return true;
+}
+
+static void show_help(void) {
+    text_color = COLOR_MUTED;
+    terminal_line("HELP      SHOW THIS COMMAND LIST");
+    terminal_line("ABOUT     SHOW HOW NOVA OS WORKS");
+    terminal_line("ECHO TXT  PRINT A MESSAGE");
+    terminal_line("COLOR X   SET TEXT COLOR: WHITE, GREEN, BLUE, OR ORANGE");
+    terminal_line("CLEAR     CLEAR THE SCREEN");
+    terminal_line("REBOOT    RESTART THE COMPUTER");
+    terminal_line("HALT      STOP THE SYSTEM");
+    text_color = COLOR_WHITE;
+}
+
+static void reboot_system(void) {
+    __asm__ volatile ("cli" ::: "memory");
+    for (uint32_t attempt = 0; attempt < 1000000u; attempt++) {
+        if ((inb(0x64u) & 0x02u) == 0) {
+            outb(0x64u, 0xfeu);
+            break;
+        }
+    }
+    halt_cpu();
+}
+
+static void execute_command(char *line) {
+    if (line[0] == '\0') return;
+
+    if (text_equals(line, "HELP")) {
+        show_help();
+    } else if (text_equals(line, "ABOUT")) {
+        text_color = COLOR_MUTED;
+        terminal_line("NOVA OS IS A SMALL 64-BIT SCHOOL PROJECT.");
+        terminal_line("LIMINE LOADS THE KERNEL, THEN THIS KERNEL DRAWS THE SCREEN.");
+        terminal_line("THE PROMPT READS KEYS FROM A PS/2-COMPATIBLE KEYBOARD.");
+        terminal_line("THERE IS NO DISK, NETWORK, OR MULTITASKING CODE YET.");
+        text_color = COLOR_WHITE;
+    } else if (text_starts_with(line, "ECHO ")) {
+        terminal_line(line + 5);
+    } else if (text_equals(line, "ECHO")) {
+        terminal_line("");
+    } else if (text_equals(line, "CLEAR")) {
+        clear_terminal();
+    } else if (text_starts_with(line, "COLOR ")) {
+        const char *choice = line + 6;
+        if (text_equals(choice, "GREEN")) {
+            text_color = COLOR_TEAL;
+            terminal_line("TEXT COLOR SET TO GREEN.");
+        } else if (text_equals(choice, "BLUE")) {
+            text_color = COLOR_BLUE;
+            terminal_line("TEXT COLOR SET TO BLUE.");
+        } else if (text_equals(choice, "ORANGE")) {
+            text_color = COLOR_ORANGE;
+            terminal_line("TEXT COLOR SET TO ORANGE.");
+        } else if (text_equals(choice, "WHITE")) {
+            text_color = COLOR_WHITE;
+            terminal_line("TEXT COLOR SET TO WHITE.");
+        } else {
+            terminal_line("USE COLOR WHITE, GREEN, BLUE, OR ORANGE.");
+        }
+    } else if (text_equals(line, "REBOOT")) {
+        text_color = COLOR_ORANGE;
+        terminal_line("RESTARTING...");
+        reboot_system();
+    } else if (text_equals(line, "HALT")) {
+        text_color = COLOR_ORANGE;
+        terminal_line("SYSTEM HALTED. CLOSE THE VIRTUAL MACHINE TO EXIT.");
+        halt_cpu();
+    } else {
+        text_color = COLOR_ORANGE;
+        terminal_line("UNKNOWN COMMAND. TYPE HELP.");
+        text_color = COLOR_WHITE;
+    }
+}
+
+static void show_prompt(void) {
+    text_color = COLOR_TEAL;
+    terminal_write("NOVA> ");
+    text_color = COLOR_WHITE;
+}
+
+static void handle_scancode(uint8_t code) {
+    static bool shift_down;
+    static bool caps_lock;
+    static bool extended_key;
+
+    if (code == 0xe0u) {
+        extended_key = true;
+        return;
+    }
+    if (extended_key) {
+        extended_key = false;
+        return;
+    }
+
+    if (code == 0x2au || code == 0x36u) {
+        shift_down = true;
+        return;
+    }
+    if (code == 0xaau || code == 0xb6u) {
+        shift_down = false;
+        return;
+    }
+    if (code == 0x3au) {
+        caps_lock = !caps_lock;
+        return;
+    }
+    if ((code & 0x80u) != 0) {
+        return;
+    }
+
+    if (code == 0x1cu) {
+        terminal_put('\n');
+        command_line[command_length] = '\0';
+        execute_command(command_line);
+        command_length = 0;
+        command_line[0] = '\0';
+        show_prompt();
+        return;
+    }
+
+    if (code == 0x0eu) {
+        if (command_length > 0) {
+            command_length--;
+            command_line[command_length] = '\0';
+            if (cursor_x >= TERM_LEFT + CELL_WIDTH) {
+                cursor_x -= CELL_WIDTH;
+                fill_rect(cursor_x, cursor_y, CELL_WIDTH, CELL_HEIGHT, COLOR_BG);
+            }
+        }
+        return;
+    }
+
+    char value = 0;
+    bool letter = false;
+    if (code >= 0x02u && code <= 0x0du) {
+        static const char normal[] = "1234567890-=";
+        static const char shifted[] = "!@#$%^&*()_+";
+        value = shift_down ? shifted[code - 0x02u] : normal[code - 0x02u];
+    } else if (code >= 0x10u && code <= 0x19u) {
+        static const char row[] = "qwertyuiop";
+        value = row[code - 0x10u]; letter = true;
+    } else if (code >= 0x1eu && code <= 0x26u) {
+        static const char row[] = "asdfghjkl";
+        value = row[code - 0x1eu]; letter = true;
+    } else if (code >= 0x2cu && code <= 0x32u) {
+        static const char row[] = "zxcvbnm";
+        value = row[code - 0x2cu]; letter = true;
+    } else {
+        switch (code) {
+            case 0x27u: value = shift_down ? ':' : ';'; break;
+            case 0x28u: value = shift_down ? '"' : '\''; break;
+            case 0x29u: value = shift_down ? '~' : '`'; break;
+            case 0x2bu: value = shift_down ? '|' : '\\'; break;
+            case 0x33u: value = shift_down ? '<' : ','; break;
+            case 0x34u: value = shift_down ? '>' : '.'; break;
+            case 0x35u: value = shift_down ? '?' : '/'; break;
+            case 0x39u: value = ' '; break;
+            default: break;
+        }
+    }
+
+    if (letter) {
+        bool uppercase = shift_down != caps_lock;
+        if (uppercase) value = (char)(value - 'a' + 'A');
+    }
+
+    if (value != 0 && command_length < input_limit && command_length + 1u < INPUT_CAPACITY) {
+        if (value >= 'a' && value <= 'z') value = (char)(value - 'a' + 'A');
+        command_line[command_length++] = value;
+        command_line[command_length] = '\0';
+        terminal_put(value);
+    }
+}
+
+static void draw_shell(void) {
+    fill_rect(0, 0, (uint32_t)framebuffer->width, (uint32_t)framebuffer->height, COLOR_BG);
+    fill_rect(0, 0, (uint32_t)framebuffer->width, 54u, COLOR_PANEL);
+    fill_rect(0, 52u, (uint32_t)framebuffer->width, 2u, COLOR_TEAL);
+    fill_rect(0, (uint32_t)framebuffer->height - FOOTER_HEIGHT,
+              (uint32_t)framebuffer->width, FOOTER_HEIGHT, COLOR_PANEL);
+
+    draw_text_at(32u, 18u, "NOVA OS", COLOR_WHITE, COLOR_PANEL);
+    draw_text_at(112u, 18u, "A TINY 64-BIT OPERATING SYSTEM", COLOR_MUTED, COLOR_PANEL);
+    draw_text_at(32u, (uint32_t)framebuffer->height - 22u,
+                 "SCHOOL PROJECT  |  TYPE HELP  |  PS/2 KEYBOARD",
+                 COLOR_MUTED, COLOR_PANEL);
+
+    draw_text_at(32u, 78u, "SYSTEM READY", COLOR_TEAL, COLOR_BG);
+    draw_text_at(32u, 102u, "WELCOME. TYPE HELP TO SEE WHAT YOU CAN DO.", COLOR_WHITE, COLOR_BG);
+
+    cursor_x = TERM_LEFT;
+    cursor_y = TERM_TOP;
+    terminal_line("NOVA OS 0.1 - BOOTED SUCCESSFULLY");
+    text_color = COLOR_MUTED;
+    terminal_line("A small operating system made for a school project.");
+    terminal_line("Try: HELP, ABOUT, ECHO HELLO, COLOR BLUE, or CLEAR.");
+    terminal_put('\n');
+    text_color = COLOR_WHITE;
+    show_prompt();
+}
+
+void kmain(void) {
+    if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision)) {
+        halt_cpu();
+    }
+
+    if (framebuffer_request.response == NULL || framebuffer_request.response->framebuffer_count == 0) {
+        halt_cpu();
+    }
+
+    framebuffer = framebuffer_request.response->framebuffers[0];
+    if (framebuffer == NULL || framebuffer->memory_model != LIMINE_FRAMEBUFFER_RGB
+        || framebuffer->bpp != 32 || framebuffer->width < 320u || framebuffer->height < 240u) {
+        halt_cpu();
+    }
+
+    uint32_t width = (uint32_t)framebuffer->width;
+    input_limit = width > 112u ? (width - 112u) / CELL_WIDTH : 1u;
+    if (input_limit >= INPUT_CAPACITY) input_limit = INPUT_CAPACITY - 1u;
+
+    draw_shell();
+
+    for (;;) {
+        if ((inb(0x64u) & 0x01u) != 0) {
+            handle_scancode(inb(0x60u));
+        }
+    }
+}
+
