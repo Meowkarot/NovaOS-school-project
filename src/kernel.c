@@ -23,7 +23,8 @@
 #define SNAKE_WIDTH 30u
 #define SNAKE_HEIGHT 14u
 #define SNAKE_MAX_LENGTH (SNAKE_WIDTH * SNAKE_HEIGHT)
-#define SNAKE_STEP_PIT_TICKS 180000u
+#define PIT_DIVISOR 11932u
+#define SNAKE_STEP_PIT_TICKS 240000u
 
 __attribute__((used, section(".limine_requests")))
 static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(6);
@@ -83,6 +84,12 @@ static uint16_t read_pit_counter0(void) {
     uint8_t low = inb(0x40u);
     uint8_t high = inb(0x40u);
     return (uint16_t)((uint16_t)high << 8) | low;
+}
+
+static void configure_pit_counter0(void) {
+    outb(0x43u, 0x34u);
+    outb(0x40u, (uint8_t)(PIT_DIVISOR & 0xffu));
+    outb(0x40u, (uint8_t)(PIT_DIVISOR >> 8));
 }
 
 static uint32_t color_channel(uint8_t value, uint8_t size, uint8_t shift) {
@@ -374,6 +381,7 @@ static void start_snake_game(void) {
     snake_dx = 1;
     snake_dy = 0;
     snake_score = 0;
+    configure_pit_counter0();
     snake_random_state = 0x9e3779b9u ^ ((uint32_t)read_pit_counter0() << 16);
     if (snake_random_state == 0) snake_random_state = 0x6d2b79f5u;
     snake_pit_elapsed = 0;
@@ -442,7 +450,7 @@ static void update_snake_game(void) {
     uint16_t current = read_pit_counter0();
     uint32_t elapsed = snake_last_pit_count >= current
         ? (uint32_t)(snake_last_pit_count - current)
-        : (uint32_t)snake_last_pit_count + 65536u - current;
+        : (uint32_t)snake_last_pit_count + PIT_DIVISOR - current;
     snake_last_pit_count = current;
     snake_pit_elapsed += elapsed;
 
