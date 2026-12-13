@@ -10,6 +10,7 @@
 #define COLOR_WHITE    0xe8eef7u
 #define COLOR_MUTED    0x8fa1b8u
 #define COLOR_TEAL     0x42d6c3u
+#define COLOR_GREEN    0x72dc89u
 #define COLOR_BLUE     0x75a7ffu
 #define COLOR_ORANGE   0xffb86bu
 
@@ -19,6 +20,10 @@
 #define TERM_TOP 144u
 #define FOOTER_HEIGHT 30u
 #define INPUT_CAPACITY 96u
+#define SNAKE_WIDTH 30u
+#define SNAKE_HEIGHT 14u
+#define SNAKE_MAX_LENGTH (SNAKE_WIDTH * SNAKE_HEIGHT)
+#define SNAKE_STEP_PIT_TICKS 180000u
 
 __attribute__((used, section(".limine_requests")))
 static volatile uint64_t limine_base_revision[] = LIMINE_BASE_REVISION(6);
@@ -42,6 +47,20 @@ static uint32_t cursor_y;
 static uint32_t input_limit;
 static char command_line[INPUT_CAPACITY];
 static size_t command_length;
+static uint8_t snake_x[SNAKE_MAX_LENGTH];
+static uint8_t snake_y[SNAKE_MAX_LENGTH];
+static uint16_t snake_length;
+static uint8_t apple_x;
+static uint8_t apple_y;
+static int snake_dx;
+static int snake_dy;
+static uint32_t snake_score;
+static uint32_t snake_random_state;
+static uint32_t snake_pit_elapsed;
+static uint16_t snake_last_pit_count;
+static bool snake_game_active;
+static bool snake_game_over;
+static bool snake_game_won;
 
 static void halt_cpu(void) {
     for (;;) {
@@ -57,6 +76,13 @@ static uint8_t inb(uint16_t port) {
 
 static void outb(uint16_t port, uint8_t value) {
     __asm__ volatile ("outb %0, %1" :: "a"(value), "Nd"(port));
+}
+
+static uint16_t read_pit_counter0(void) {
+    outb(0x43u, 0x00u);
+    uint8_t low = inb(0x40u);
+    uint8_t high = inb(0x40u);
+    return (uint16_t)((uint16_t)high << 8) | low;
 }
 
 static uint32_t color_channel(uint8_t value, uint8_t size, uint8_t shift) {
@@ -222,11 +248,216 @@ static bool text_starts_with(const char *text, const char *prefix) {
     return true;
 }
 
+static uint32_t snake_random(void) {
+    uint32_t value = snake_random_state;
+    value ^= value << 13;
+    value ^= value >> 17;
+    value ^= value << 5;
+    if (value == 0) value = 0x6d2b79f5u;
+    snake_random_state = value;
+    return value;
+}
+
+static void terminal_write_number(uint32_t value) {
+    char digits[10];
+    uint32_t count = 0;
+
+    do {
+        digits[count++] = (char)('0' + value % 10u);
+        value /= 10u;
+    } while (value != 0 && count < sizeof(digits));
+
+    while (count > 0) {
+        terminal_put(digits[--count]);
+    }
+}
+
+static bool snake_place_apple(void) {
+    uint32_t start = snake_random() % SNAKE_MAX_LENGTH;
+
+    for (uint32_t offset = 0; offset < SNAKE_MAX_LENGTH; offset++) {
+        uint32_t cell = (start + offset) % SNAKE_MAX_LENGTH;
+        uint8_t x = (uint8_t)(cell % SNAKE_WIDTH);
+        uint8_t y = (uint8_t)(cell / SNAKE_WIDTH);
+        bool occupied = false;
+
+        for (uint16_t i = 0; i < snake_length; i++) {
+            if (snake_x[i] == x && snake_y[i] == y) {
+                occupied = true;
+                break;
+            }
+        }
+
+        if (!occupied) {
+            apple_x = x;
+            apple_y = y;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void draw_snake_game(void) {
+    clear_terminal();
+
+    text_color = COLOR_TEAL;
+    terminal_write("SNEK  ");
+    text_color = COLOR_WHITE;
+    terminal_write("SCORE: ");
+    terminal_write_number(snake_score);
+    terminal_put('\n');
+
+    text_color = COLOR_MUTED;
+    terminal_line("ARROWS/WASD MOVE  |  @ APPLE  |  Q QUIT");
+
+    text_color = COLOR_MUTED;
+    terminal_put('+');
+    for (uint32_t x = 0; x < SNAKE_WIDTH; x++) terminal_put('-');
+    terminal_put('+');
+    terminal_put('\n');
+
+    for (uint32_t y = 0; y < SNAKE_HEIGHT; y++) {
+        text_color = COLOR_MUTED;
+        terminal_put('|');
+
+        for (uint32_t x = 0; x < SNAKE_WIDTH; x++) {
+            bool is_head = snake_x[0] == x && snake_y[0] == y;
+            bool is_body = false;
+
+            for (uint16_t i = 1; i < snake_length; i++) {
+                if (snake_x[i] == x && snake_y[i] == y) {
+                    is_body = true;
+                    break;
+                }
+            }
+
+            if (x == apple_x && y == apple_y && !snake_game_won) {
+                text_color = COLOR_ORANGE;
+                terminal_put('@');
+            } else if (is_head) {
+                text_color = COLOR_TEAL;
+                terminal_put('O');
+            } else if (is_body) {
+                text_color = COLOR_GREEN;
+                terminal_put('o');
+            } else {
+                text_color = COLOR_PANEL;
+                terminal_put('.');
+            }
+        }
+
+        text_color = COLOR_MUTED;
+        terminal_line("|");
+    }
+
+    text_color = COLOR_MUTED;
+    terminal_put('+');
+    for (uint32_t x = 0; x < SNAKE_WIDTH; x++) terminal_put('-');
+    terminal_put('+');
+    terminal_put('\n');
+
+    if (snake_game_over) {
+        text_color = COLOR_ORANGE;
+        terminal_write(snake_game_won ? "YOU WIN! R RESTART | Q QUIT" : "GAME OVER: R RESTART | Q QUIT");
+    }
+
+    text_color = COLOR_WHITE;
+}
+
+static void start_snake_game(void) {
+    snake_length = 4;
+    snake_x[0] = 17; snake_y[0] = 7;
+    snake_x[1] = 16; snake_y[1] = 7;
+    snake_x[2] = 15; snake_y[2] = 7;
+    snake_x[3] = 14; snake_y[3] = 7;
+    snake_dx = 1;
+    snake_dy = 0;
+    snake_score = 0;
+    snake_random_state = 0x9e3779b9u ^ ((uint32_t)read_pit_counter0() << 16);
+    if (snake_random_state == 0) snake_random_state = 0x6d2b79f5u;
+    snake_pit_elapsed = 0;
+    snake_last_pit_count = read_pit_counter0();
+    snake_game_over = false;
+    snake_game_won = false;
+    snake_game_active = true;
+
+    if (!snake_place_apple()) {
+        snake_game_over = true;
+        snake_game_won = true;
+    }
+    draw_snake_game();
+}
+
+static void change_snake_direction(int dx, int dy) {
+    if (snake_length > 1 && dx == -snake_dx && dy == -snake_dy) return;
+    snake_dx = dx;
+    snake_dy = dy;
+}
+
+static void step_snake_game(void) {
+    int next_x = (int)snake_x[0] + snake_dx;
+    int next_y = (int)snake_y[0] + snake_dy;
+
+    if (next_x < 0 || next_x >= (int)SNAKE_WIDTH
+        || next_y < 0 || next_y >= (int)SNAKE_HEIGHT) {
+        snake_game_over = true;
+        draw_snake_game();
+        return;
+    }
+
+    bool eating = (uint8_t)next_x == apple_x && (uint8_t)next_y == apple_y;
+    for (uint16_t i = 0; i < snake_length; i++) {
+        if (snake_x[i] == (uint8_t)next_x && snake_y[i] == (uint8_t)next_y
+            && (eating || i + 1u < snake_length)) {
+            snake_game_over = true;
+            draw_snake_game();
+            return;
+        }
+    }
+
+    uint16_t last = eating ? snake_length : (uint16_t)(snake_length - 1u);
+    for (uint16_t i = last; i > 0; i--) {
+        snake_x[i] = snake_x[i - 1u];
+        snake_y[i] = snake_y[i - 1u];
+    }
+    snake_x[0] = (uint8_t)next_x;
+    snake_y[0] = (uint8_t)next_y;
+
+    if (eating) {
+        snake_length++;
+        snake_score += 10u;
+        if (!snake_place_apple()) {
+            snake_game_over = true;
+            snake_game_won = true;
+        }
+    }
+
+    draw_snake_game();
+}
+
+static void update_snake_game(void) {
+    if (!snake_game_active || snake_game_over) return;
+
+    uint16_t current = read_pit_counter0();
+    uint32_t elapsed = snake_last_pit_count >= current
+        ? (uint32_t)(snake_last_pit_count - current)
+        : (uint32_t)snake_last_pit_count + 65536u - current;
+    snake_last_pit_count = current;
+    snake_pit_elapsed += elapsed;
+
+    if (snake_pit_elapsed >= SNAKE_STEP_PIT_TICKS) {
+        snake_pit_elapsed %= SNAKE_STEP_PIT_TICKS;
+        step_snake_game();
+    }
+}
+
 static void show_help(void) {
     text_color = COLOR_MUTED;
     terminal_line("HELP      SHOW THIS COMMAND LIST");
     terminal_line("ABOUT     SHOW HOW NOVA OS WORKS");
     terminal_line("ECHO TXT  PRINT A MESSAGE");
+    terminal_line("SNEK      PLAY SNAKE");
     terminal_line("COLOR X   SET TEXT COLOR: WHITE, GREEN, BLUE, OR ORANGE");
     terminal_line("CLEAR     CLEAR THE SCREEN");
     terminal_line("REBOOT    RESTART THE COMPUTER");
@@ -261,6 +492,8 @@ static void execute_command(char *line) {
         terminal_line(line + 5);
     } else if (text_equals(line, "ECHO")) {
         terminal_line("");
+    } else if (text_equals(line, "SNEK")) {
+        start_snake_game();
     } else if (text_equals(line, "CLEAR")) {
         clear_terminal();
     } else if (text_starts_with(line, "COLOR ")) {
@@ -301,6 +534,14 @@ static void show_prompt(void) {
     text_color = COLOR_WHITE;
 }
 
+static void close_snake_game(void) {
+    snake_game_active = false;
+    clear_terminal();
+    text_color = COLOR_MUTED;
+    terminal_line("SNEK CLOSED. TYPE SNEK TO PLAY AGAIN.");
+    show_prompt();
+}
+
 static void handle_scancode(uint8_t code) {
     static bool shift_down;
     static bool caps_lock;
@@ -312,6 +553,38 @@ static void handle_scancode(uint8_t code) {
     }
     if (extended_key) {
         extended_key = false;
+        if (snake_game_active && (code & 0x80u) == 0) {
+            switch (code) {
+                case 0x48u: change_snake_direction(0, -1); break;
+                case 0x50u: change_snake_direction(0, 1); break;
+                case 0x4bu: change_snake_direction(-1, 0); break;
+                case 0x4du: change_snake_direction(1, 0); break;
+                default: break;
+            }
+        }
+        return;
+    }
+
+    if (snake_game_active) {
+        if ((code & 0x80u) != 0) return;
+
+        if (snake_game_over) {
+            if (code == 0x13u || code == 0x1cu) {
+                start_snake_game();
+            } else if (code == 0x10u) {
+                close_snake_game();
+            }
+            return;
+        }
+
+        switch (code) {
+            case 0x11u: change_snake_direction(0, -1); break;
+            case 0x1fu: change_snake_direction(0, 1); break;
+            case 0x1eu: change_snake_direction(-1, 0); break;
+            case 0x20u: change_snake_direction(1, 0); break;
+            case 0x10u: close_snake_game(); break;
+            default: break;
+        }
         return;
     }
 
@@ -337,7 +610,7 @@ static void handle_scancode(uint8_t code) {
         execute_command(command_line);
         command_length = 0;
         command_line[0] = '\0';
-        show_prompt();
+        if (!snake_game_active) show_prompt();
         return;
     }
 
@@ -416,7 +689,7 @@ static void draw_shell(void) {
     terminal_line("NOVA OS 0.1 - BOOTED SUCCESSFULLY");
     text_color = COLOR_MUTED;
     terminal_line("A small operating system made for a school project.");
-    terminal_line("Try: HELP, ABOUT, ECHO HELLO, COLOR BLUE, or CLEAR.");
+    terminal_line("Try HELP, ABOUT, ECHO HELLO, COLOR BLUE, CLEAR, or SNEK.");
     terminal_put('\n');
     text_color = COLOR_WHITE;
     show_prompt();
@@ -447,5 +720,6 @@ void kmain(void) {
         if ((inb(0x64u) & 0x01u) != 0) {
             handle_scancode(inb(0x60u));
         }
+        update_snake_game();
     }
 }

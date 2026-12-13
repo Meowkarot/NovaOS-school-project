@@ -43,6 +43,7 @@ The script downloads the pinned Clang/LLD toolchain and PyCdlib into the local `
 | `HELP` | Lists commands |
 | `ABOUT` | Explains the project and boot process |
 | `ECHO HELLO` | Prints a message |
+| `SNEK` | Starts a simple Snake game; use the arrow keys or WASD to move |
 | `COLOR BLUE` | Changes the prompt text color; also accepts `GREEN`, `ORANGE`, and `WHITE` |
 | `CLEAR` | Clears the prompt area |
 | `REBOOT` | Restarts the computer or virtual machine |
@@ -50,9 +51,11 @@ The script downloads the pinned Clang/LLD toolchain and PyCdlib into the local `
 
 The kernel draws text directly to the framebuffer and reads Set 1 scancodes from the PS/2 keyboard controller. It is intentionally small: it does not yet include a disk filesystem, networking, or multitasking.
 
+In SNEK, eat the `@` apples to grow and earn points. The game ends if the snake hits a wall or itself. Press `R` to restart or `Q` to return to the terminal.
+
 ## Project files
 
-- `src/kernel.c` — framebuffer text screen, keyboard input, and shell commands
+- `src/kernel.c` — framebuffer terminal, keyboard input, shell commands, and Snake game
 - `src/linker.ld` — places the kernel where Limine expects it
 - `include/limine.h` — Limine boot protocol definitions
 - `include/std*.h` — small freestanding C headers used by the kernel
