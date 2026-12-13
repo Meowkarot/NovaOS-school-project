@@ -2,6 +2,8 @@
 
 Nova OS is a small, 64-bit operating system project for a school demonstration. It boots to a colorful command prompt and accepts keyboard commands. The kernel is written in C and starts through the Limine bootloader.
 
+See [PROJECT_DOCUMENTATION.md](PROJECT_DOCUMENTATION.md) for a simple explanation of how the project works, what tools and languages it uses, and which references it follows.
+
 ## Run it now
 
 The ready-to-boot image is `NovaOS.iso`.
