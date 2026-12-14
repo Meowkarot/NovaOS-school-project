@@ -192,23 +192,23 @@ static void draw_text_at(uint32_t x, uint32_t y, const char *text, uint32_t fore
 }
 
 static void draw_line(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint32_t color) {
-    int32_t dx = x1 >= x0 ? (int32_t)(x1 - x0) : -(int32_t)(x0 - x1);
-    int32_t dy = y1 >= y0 ? (int32_t)(y1 - y0) : -(int32_t)(y0 - y1);
-    int32_t sx = x0 < x1 ? 1 : -1;
-    int32_t sy = y0 < y1 ? 1 : -1;
-    int32_t error = dx + dy;
+    int dx = x1 >= x0 ? (int)(x1 - x0) : -(int)(x0 - x1);
+    int dy = y1 >= y0 ? (int)(y1 - y0) : -(int)(y0 - y1);
+    int sx = x0 < x1 ? 1 : -1;
+    int sy = y0 < y1 ? 1 : -1;
+    int error = dx + dy;
 
     for (;;) {
         draw_pixel(x0, y0, make_pixel(color));
         if (x0 == x1 && y0 == y1) break;
-        int32_t twice_error = 2 * error;
+        int twice_error = 2 * error;
         if (twice_error >= dy) {
             error += dy;
-            x0 = (uint32_t)((int32_t)x0 + sx);
+            x0 = (uint32_t)((int)x0 + sx);
         }
         if (twice_error <= dx) {
             error += dx;
-            y0 = (uint32_t)((int32_t)y0 + sy);
+            y0 = (uint32_t)((int)y0 + sy);
         }
     }
 }
