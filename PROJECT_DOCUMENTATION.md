@@ -4,7 +4,7 @@
 
 Nova OS is a small, 64-bit operating system made as a learning and school demonstration project. It starts in a virtual machine or on a compatible UEFI computer and shows its own text screen and command prompt. It is not a version of Windows or Linux. It is a small kernel that runs directly on the computer after a bootloader starts it.
 
-The project also includes a simple Snake game. Type `SNEK` at the prompt to play.
+The kernel displays a custom splash screen as it starts. Nova OS also includes Text Studio and a simple Snake game. Type `EDIT` or `SNEK` at the prompt to start them.
 
 ## How it was made
 
@@ -34,11 +34,18 @@ At the command prompt, Nova OS accepts these commands:
 | `HELP` | Shows the command list. |
 | `ABOUT` | Gives a short explanation of Nova OS. |
 | `ECHO HELLO` | Prints the words after `ECHO`. |
+| `EDIT [NAME]` | Opens the text editor. With no name, it opens `NOTE.TXT`. |
+| `FILES` | Lists notes saved during this boot. |
+| `TYPE NAME` | Prints a note saved during this boot. |
 | `SNEK` | Starts the Snake game. |
 | `COLOR BLUE` | Changes the prompt text color. `GREEN`, `ORANGE`, and `WHITE` also work. |
 | `CLEAR` | Clears the terminal area. |
 | `REBOOT` | Attempts to restart the virtual or physical computer. |
 | `HALT` | Stops the operating system. Close the virtual machine to exit. |
+
+### Text Studio
+
+Run `EDIT` to open `NOTE.TXT`, or use `EDIT NAME.TXT` to open a different note. Type normally, use **Enter** for new lines and **Backspace** to erase, then press **Ctrl+S** to save. **Ctrl+Q** closes the editor; **Esc** closes it too. If there are unsaved edits, the first close request shows a warning and a second one discards them. `FILES` lists saved notes and `TYPE NAME.TXT` displays one in the terminal. The editor stores up to eight notes in RAM, with up to 2,047 characters per note. Notes last only until reboot because the kernel has no disk filesystem.
 
 ### The SNEK game
 
@@ -72,7 +79,7 @@ For VirtualBox, create a **Linux / Other Linux (64-bit)** virtual machine, enabl
 
 ## What it does not do yet
 
-Nova OS is intentionally small. It does not currently save files to a disk, connect to a network, run multiple programs at once, or support a mouse or sound. Its keyboard input is designed for the PS/2-compatible keyboard emulation normally provided by VirtualBox.
+Nova OS is intentionally small. It does not currently save files to a disk, connect to a network, run multiple programs at once, or support a mouse or sound. Text editor notes are held in RAM only and do not survive reboot. Its keyboard input is designed for the PS/2-compatible keyboard emulation normally provided by VirtualBox.
 
 ## References and credits
 
@@ -84,4 +91,4 @@ Nova OS is intentionally small. It does not currently save files to a disk, conn
 
 ## Short presentation summary
 
-Nova OS is a small 64-bit operating system project. Its kernel and terminal are written mainly in C, and Limine starts the kernel using UEFI. The terminal has basic commands, and the `SNEK` command starts a Snake game controlled with the keyboard. PowerShell builds the kernel on Windows, and a Python script packages the boot files into an ISO that can run in VirtualBox.
+Nova OS is a small 64-bit operating system project. Its kernel and terminal are written mainly in C, and Limine starts the kernel using UEFI. The system shows a custom splash screen, offers a keyboard-driven text editor that saves notes in RAM during the session, and includes the `SNEK` game. PowerShell builds the kernel on Windows, and a Python script packages the boot files into an ISO that can run in VirtualBox.
