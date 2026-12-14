@@ -1,12 +1,12 @@
 # Nova OS
 
-Nova OS is a small, 64-bit operating system project for a school demonstration. It boots to a colorful command prompt and accepts keyboard commands. The kernel is written in C and starts through the Limine bootloader.
+Nova OS is a small, 64-bit operating system project for a school demonstration. It starts with a custom Nova splash screen, then shows a colorful command prompt with keyboard commands. The kernel is written in C and starts through the Limine bootloader.
 
 See [PROJECT_DOCUMENTATION.md](PROJECT_DOCUMENTATION.md) for a simple explanation of how the project works, what tools and languages it uses, and which references it follows.
 
 ## Run it now
 
-The ready-to-boot image is `NovaOS.iso`.
+`NovaOS.iso` is included for quick demos. Rebuild it from the latest source to try the custom splash screen and text editor described below.
 
 ### VirtualBox
 
@@ -26,7 +26,7 @@ Writing an image erases the selected USB stick, so double-check the drive name b
 
 ## Build from source on Windows
 
-The image above is already built, so these steps are only needed if you change the source.
+Rebuild the image from source when you want to include the latest changes.
 
 1. Install Python 3.10 or newer.
 2. Open PowerShell in this folder.
@@ -45,19 +45,22 @@ The script downloads the pinned Clang/LLD toolchain and PyCdlib into the local `
 | `HELP` | Lists commands |
 | `ABOUT` | Explains the project and boot process |
 | `ECHO HELLO` | Prints a message |
+| `EDIT [NAME]` | Opens Text Studio. With no name, it opens `NOTE.TXT`. Press **Ctrl+S** to save. |
+| `FILES` | Lists notes saved during this boot |
+| `TYPE NAME` | Prints a saved note |
 | `SNEK` | Starts a simple Snake game; use the arrow keys or WASD to move |
 | `COLOR BLUE` | Changes the prompt text color; also accepts `GREEN`, `ORANGE`, and `WHITE` |
 | `CLEAR` | Clears the prompt area |
 | `REBOOT` | Restarts the computer or virtual machine |
 | `HALT` | Stops the kernel; close the virtual machine to exit |
 
-The kernel draws text directly to the framebuffer and reads Set 1 scancodes from the PS/2 keyboard controller. It is intentionally small: it does not yet include a disk filesystem, networking, or multitasking.
+The kernel draws text directly to the framebuffer and reads Set 1 scancodes from the PS/2 keyboard controller. Text Studio keeps up to eight named notes in RAM while Nova OS is running; notes reset on reboot because the kernel does not have a disk filesystem yet. Networking and multitasking are also not implemented.
 
 In SNEK, eat the `@` apples to grow and earn points. The game ends if the snake hits a wall or itself. Press `R` to restart or `Q` to return to the terminal.
 
 ## Project files
 
-- `src/kernel.c` — framebuffer terminal, keyboard input, shell commands, and Snake game
+- `src/kernel.c` — boot splash, framebuffer terminal, keyboard input, Text Studio, shell commands, and Snake game
 - `src/linker.ld` — places the kernel where Limine expects it
 - `include/limine.h` — Limine boot protocol definitions
 - `include/std*.h` — small freestanding C headers used by the kernel
