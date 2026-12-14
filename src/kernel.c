@@ -193,10 +193,12 @@ static void draw_text_at(uint32_t x, uint32_t y, const char *text, uint32_t fore
 
 static void draw_line(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint32_t color) {
     int dx = x1 >= x0 ? (int)(x1 - x0) : -(int)(x0 - x1);
-    int dy = y1 >= y0 ? (int)(y1 - y0) : -(int)(y0 - y1);
+    int dy = -(int)(y1 >= y0 ? y1 - y0 : y0 - y1);
     int sx = x0 < x1 ? 1 : -1;
     int sy = y0 < y1 ? 1 : -1;
     int error = dx + dy;
+
+    if (x0 == x1 && y0 == y1) return;
 
     for (;;) {
         draw_pixel(x0, y0, make_pixel(color));
