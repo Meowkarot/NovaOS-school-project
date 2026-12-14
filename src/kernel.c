@@ -599,7 +599,7 @@ static int note_empty_slot(void) {
 }
 
 static void draw_editor_status(void) {
-    fill_rect(32u, 100u, (uint32_t)framebuffer->width - 64u, 18u, COLOR_BG);
+    fill_rect(32u, 100u, (uint32_t)framebuffer->width - 64u, 34u, COLOR_BG);
     draw_text_at(32u, 100u, "DOCUMENT:", COLOR_MUTED, COLOR_BG);
     draw_text_at(112u, 100u, editor_name, COLOR_TEAL, COLOR_BG);
 
