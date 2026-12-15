@@ -166,7 +166,7 @@ static void draw_line(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint32
     if (x0 == x1 && y0 == y1) return;
 
     for (;;) {
-        draw_pixel(x0, y0, make_pixel(color));
+        draw_pixel(x0, y0, color);
         if (x0 == x1 && y0 == y1) break;
         int twice_error = 2 * error;
         if (twice_error >= dy) {
