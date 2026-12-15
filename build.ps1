@@ -65,27 +65,33 @@ New-Item -ItemType Directory -Force -Path (Join-Path $IsoRoot 'boot\limine'), (J
 
 Push-Location $ProjectRoot
 try {
-    $CompileArgs = @(
+    $CommonCompileArgs = @(
         '--target=x86_64-unknown-none-elf', '-std=gnu11', '-O2', '-Wall', '-Wextra',
         '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-fno-pic', '-fno-pie',
         '-fno-asynchronous-unwind-tables', '-fno-unwind-tables', '-fno-common',
         '-fno-strict-aliasing', '-ffunction-sections', '-fdata-sections', '-mno-red-zone',
         # Do not emit SIMD instructions before the kernel has initialized the FPU state.
         '-mcmodel=kernel', '-mno-sse', '-mno-sse2', '-mno-mmx', '-msoft-float',
-        '-fno-vectorize', '-fno-slp-vectorize', '-nostdinc', '-Iinclude',
-        '-c', 'src/kernel.c', '-o', 'build/kernel.o'
+        '-fno-vectorize', '-fno-slp-vectorize', '-nostdinc', '-Iinclude'
     )
-    Write-Host 'Compiling the kernel...'
-    & $ClangExe @CompileArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Kernel compilation failed.'
+    $ObjectFiles = @()
+    Write-Host 'Compiling the kernel and display server...'
+    foreach ($SourceFile in @('src/kernel.c', 'src/display_server.c')) {
+        $ObjectFile = Join-Path $BuildDirectory ([System.IO.Path]::GetFileNameWithoutExtension($SourceFile) + '.o')
+        $CompileArgs = $CommonCompileArgs + @('-c', $SourceFile, '-o', $ObjectFile)
+        & $ClangExe @CompileArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "Compilation failed for '$SourceFile'."
+        }
+        $ObjectFiles += $ObjectFile
     }
 
     $LinkArgs = @(
         '-m', 'elf_x86_64', '--build-id=sha1', '-z', 'max-page-size=0x1000',
-        '-z', 'noexecstack', '--gc-sections', '-T', 'src/linker.ld',
-        'build/kernel.o', '-o', 'build/kernel.elf'
+        '-z', 'noexecstack', '--gc-sections', '-T', 'src/linker.ld'
     )
+    $LinkArgs += $ObjectFiles
+    $LinkArgs += @('-o', 'build/kernel.elf')
     Write-Host 'Linking the kernel...'
     & $LldExe @LinkArgs
     if ($LASTEXITCODE -ne 0) {

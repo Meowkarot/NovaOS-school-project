@@ -50,17 +50,19 @@ The script downloads the pinned Clang/LLD toolchain and PyCdlib into the local `
 | `TYPE NAME` | Prints a saved note |
 | `SNEK` | Starts a simple Snake game; use the arrow keys or WASD to move |
 | `COLOR BLUE` | Changes the prompt text color; also accepts `GREEN`, `ORANGE`, and `WHITE` |
+| `DISPLAY` | Shows the display server state and framebuffer size |
 | `CLEAR` | Clears the prompt area |
 | `REBOOT` | Restarts the computer or virtual machine |
 | `HALT` | Stops the kernel; close the virtual machine to exit |
 
-The kernel draws text directly to the framebuffer and reads Set 1 scancodes from the PS/2 keyboard controller. Text Studio keeps up to eight named notes in RAM while Nova OS is running; notes reset on reboot because the kernel does not have a disk filesystem yet. Networking and multitasking are also not implemented.
+The kernel display server keeps a software backbuffer and presents changed screen regions to Limine’s framebuffer. The shell, editor, and SNEK game share one full-screen display client because Nova OS does not have multitasking or inter-process communication yet. The kernel reads Set 1 scancodes from the PS/2 keyboard controller. Text Studio keeps up to eight named notes in RAM while Nova OS is running; notes reset on reboot because the kernel does not have a disk filesystem yet. Networking and multitasking are also not implemented.
 
 In SNEK, eat the `@` apples to grow and earn points. The game ends if the snake hits a wall or itself. Press `R` to restart or `Q` to return to the terminal.
 
 ## Project files
 
-- `src/kernel.c` — boot splash, framebuffer terminal, keyboard input, Text Studio, shell commands, and Snake game
+- `src/kernel.c` — boot splash, shell, keyboard input, Text Studio, commands, and Snake game
+- `src/display_server.c` and `include/display_server.h` — buffered framebuffer output and dirty-region presentation
 - `src/linker.ld` — places the kernel where Limine expects it
 - `include/limine.h` — Limine boot protocol definitions
 - `include/std*.h` — small freestanding C headers used by the kernel

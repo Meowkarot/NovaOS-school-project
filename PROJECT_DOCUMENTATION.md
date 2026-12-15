@@ -10,7 +10,7 @@ The kernel displays a custom splash screen as it starts. Nova OS also includes T
 
 The project uses the basic layout of the official Limine C template as a starting reference. The kernel asks Limine for a framebuffer, which is a memory area representing the screen. After Limine loads the kernel, the kernel checks that the screen is available, draws the Nova OS interface, and begins reading keyboard input.
 
-The terminal and game are drawn by the kernel itself. The kernel turns small bitmap letters into screen pixels, reads keyboard scan codes, and checks which command was typed. A small command loop runs continuously so it can respond to the keyboard and update the Snake game.
+The kernel display server owns a software backbuffer for the Limine framebuffer. The shell, Text Studio, and Snake game draw through the server; it tracks the changed screen area and copies that region to the display when a frame is ready. The kernel turns small bitmap letters into screen pixels, reads keyboard scan codes, and checks which command was typed. A small command loop runs continuously so it can respond to the keyboard and update the Snake game. The display server currently serves one full-screen kernel client because Nova OS does not yet have processes or inter-process communication.
 
 The build script compiles the C kernel into a file the computer can load, then a Python helper puts that file together with the UEFI boot files and boot menu into `NovaOS.iso`. The ISO is the ready-to-run image used by VirtualBox or a USB writing program.
 
@@ -39,6 +39,7 @@ At the command prompt, Nova OS accepts these commands:
 | `TYPE NAME` | Prints a note saved during this boot. |
 | `SNEK` | Starts the Snake game. |
 | `COLOR BLUE` | Changes the prompt text color. `GREEN`, `ORANGE`, and `WHITE` also work. |
+| `DISPLAY` | Shows the display server state and framebuffer size. |
 | `CLEAR` | Clears the terminal area. |
 | `REBOOT` | Attempts to restart the virtual or physical computer. |
 | `HALT` | Stops the operating system. Close the virtual machine to exit. |
@@ -55,7 +56,8 @@ The kernel stores the position of each part of the snake in two small arrays: on
 
 ## A few important parts of the code
 
-- `src/kernel.c` is the main program. It draws the screen, reads keys, runs commands, and contains the Snake game.
+- `src/kernel.c` is the main program. It reads keys, runs commands, and contains the Snake game.
+- `src/display_server.c` and `include/display_server.h` manage the shadow framebuffer and present dirty screen regions.
 - `src/linker.ld` tells the linker where to place the compiled kernel in memory.
 - `include/limine.h` contains definitions the kernel needs to communicate with Limine.
 - `include/font8x8_basic.h` contains the bitmap letters used by the terminal.
@@ -79,7 +81,7 @@ For VirtualBox, create a **Linux / Other Linux (64-bit)** virtual machine, enabl
 
 ## What it does not do yet
 
-Nova OS is intentionally small. It does not currently save files to a disk, connect to a network, run multiple programs at once, or support a mouse or sound. Text editor notes are held in RAM only and do not survive reboot. Its keyboard input is designed for the PS/2-compatible keyboard emulation normally provided by VirtualBox.
+Nova OS is intentionally small. It does not currently save files to a disk, connect to a network, run multiple programs at once, or support a mouse or sound. The display server is kernel-resident and has one full-screen client; user-space display clients will need process and IPC support first. Text editor notes are held in RAM only and do not survive reboot. Its keyboard input is designed for the PS/2-compatible keyboard emulation normally provided by VirtualBox.
 
 ## References and credits
 
@@ -91,4 +93,4 @@ Nova OS is intentionally small. It does not currently save files to a disk, conn
 
 ## Short presentation summary
 
-Nova OS is a small 64-bit operating system project. Its kernel and terminal are written mainly in C, and Limine starts the kernel using UEFI. The system shows a custom splash screen, offers a keyboard-driven text editor that saves notes in RAM during the session, and includes the `SNEK` game. PowerShell builds the kernel on Windows, and a Python script packages the boot files into an ISO that can run in VirtualBox.
+Nova OS is a small 64-bit operating system project. Its kernel and display server are written mainly in C, and Limine starts the kernel using UEFI. The display server buffers the screen and presents changed regions for the shell, text editor, and `SNEK` game. The system shows a custom splash screen and keeps editor notes in RAM during the session. PowerShell builds the kernel on Windows, and a Python script packages the boot files into an ISO that can run in VirtualBox.

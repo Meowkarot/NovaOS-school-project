@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "display_server.h"
 #include "font8x8_basic.h"
 #include "limine.h"
 
@@ -124,45 +125,12 @@ static void wait_pit_ticks(uint32_t ticks) {
     }
 }
 
-static uint32_t color_channel(uint8_t value, uint8_t size, uint8_t shift) {
-    uint32_t max_value = ((uint32_t)1u << size) - 1u;
-    return ((uint32_t)value * max_value / 255u) << shift;
-}
-
-static uint32_t make_pixel(uint32_t rgb) {
-    uint8_t red = (uint8_t)(rgb >> 16);
-    uint8_t green = (uint8_t)(rgb >> 8);
-    uint8_t blue = (uint8_t)rgb;
-
-    return color_channel(red, framebuffer->red_mask_size, framebuffer->red_mask_shift)
-         | color_channel(green, framebuffer->green_mask_size, framebuffer->green_mask_shift)
-         | color_channel(blue, framebuffer->blue_mask_size, framebuffer->blue_mask_shift);
-}
-
-static void draw_pixel(uint32_t x, uint32_t y, uint32_t pixel) {
-    if (x >= framebuffer->width || y >= framebuffer->height) {
-        return;
-    }
-
-    uint8_t *row = (uint8_t *)framebuffer->address + (size_t)y * (size_t)framebuffer->pitch;
-    ((uint32_t *)row)[x] = pixel;
+static void draw_pixel(uint32_t x, uint32_t y, uint32_t rgb) {
+    display_server_draw_pixel(x, y, rgb);
 }
 
 static void fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color) {
-    uint32_t pixel = make_pixel(color);
-    uint32_t max_x = x + width;
-    uint32_t max_y = y + height;
-
-    if (max_x > framebuffer->width) max_x = (uint32_t)framebuffer->width;
-    if (max_y > framebuffer->height) max_y = (uint32_t)framebuffer->height;
-
-    for (uint32_t row = y; row < max_y; row++) {
-        uint8_t *destination = (uint8_t *)framebuffer->address + (size_t)row * (size_t)framebuffer->pitch;
-        uint32_t *pixels = (uint32_t *)destination;
-        for (uint32_t column = x; column < max_x; column++) {
-            pixels[column] = pixel;
-        }
-    }
+    display_server_fill_rect(x, y, width, height, color);
 }
 
 static void draw_char_at(uint32_t x, uint32_t y, char value, uint32_t foreground, uint32_t background) {
@@ -170,15 +138,12 @@ static void draw_char_at(uint32_t x, uint32_t y, char value, uint32_t foreground
     if (character > 127u) character = '?';
 
     const uint8_t *glyph = (const uint8_t *)font8x8_basic[character];
-    uint32_t foreground_pixel = make_pixel(foreground);
-    uint32_t background_pixel = make_pixel(background);
-
     for (uint32_t row = 0; row < 8; row++) {
         uint8_t bits = glyph[row];
         for (uint32_t column = 0; column < 8; column++) {
-            uint32_t pixel = (bits & (uint8_t)(1u << column)) ? foreground_pixel : background_pixel;
-            draw_pixel(x + column, y + row * 2u, pixel);
-            draw_pixel(x + column, y + row * 2u + 1u, pixel);
+            uint32_t color = (bits & (uint8_t)(1u << column)) ? foreground : background;
+            draw_pixel(x + column, y + row * 2u, color);
+            draw_pixel(x + column, y + row * 2u + 1u, color);
         }
     }
 }
@@ -216,8 +181,8 @@ static void draw_line(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint32
 }
 
 static void draw_boot_progress(uint32_t progress, const char *message) {
-    uint32_t width = (uint32_t)framebuffer->width;
-    uint32_t height = (uint32_t)framebuffer->height;
+    uint32_t width = (uint32_t)display_server_width();
+    uint32_t height = (uint32_t)display_server_height();
     uint32_t center_y = height / 2u;
     uint32_t logo_x = width / 2u - 32u;
     uint32_t logo_y = center_y - 92u;
@@ -252,6 +217,7 @@ static void draw_boot_progress(uint32_t progress, const char *message) {
     fill_rect(bar_x + 2u, bar_y + 2u, (bar_width - 4u) * progress / 100u, 4u, COLOR_TEAL);
     draw_text_at(bar_x, bar_y + 18u, "STARTING NOVA OS", COLOR_WHITE, COLOR_BG);
     draw_text_at(bar_x, bar_y + 36u, message, COLOR_MUTED, COLOR_BG);
+    display_server_present();
 }
 
 static void run_boot_screen(void) {
@@ -267,10 +233,10 @@ static void run_boot_screen(void) {
 }
 
 static uint32_t terminal_bottom(void) {
-    if (framebuffer->height <= FOOTER_HEIGHT + CELL_HEIGHT) {
-        return (uint32_t)framebuffer->height;
+    if (display_server_height() <= FOOTER_HEIGHT + CELL_HEIGHT) {
+        return (uint32_t)display_server_height();
     }
-    return (uint32_t)framebuffer->height - FOOTER_HEIGHT;
+    return (uint32_t)display_server_height() - FOOTER_HEIGHT;
 }
 
 static void scroll_terminal(void) {
@@ -282,15 +248,8 @@ static void scroll_terminal(void) {
         return;
     }
 
-    for (uint32_t y = TERM_TOP; y + amount < bottom; y++) {
-        uint8_t *destination = (uint8_t *)framebuffer->address + (size_t)y * (size_t)framebuffer->pitch;
-        uint8_t *source = destination + (size_t)amount * (size_t)framebuffer->pitch;
-        for (uint32_t x = 0; x < framebuffer->width * 4u; x++) {
-            destination[x] = source[x];
-        }
-    }
-
-    fill_rect(0, bottom - amount, (uint32_t)framebuffer->width, amount, COLOR_BG);
+    display_server_scroll_up(TERM_TOP, bottom, amount);
+    fill_rect(0, bottom - amount, display_server_width(), amount, COLOR_BG);
     cursor_y = bottom - amount;
 }
 
@@ -311,7 +270,7 @@ static void terminal_put(char value) {
         return;
     }
 
-    uint32_t right_edge = (uint32_t)framebuffer->width - 24u;
+    uint32_t right_edge = (uint32_t)display_server_width() - 24u;
     if (cursor_x + CELL_WIDTH > right_edge) {
         terminal_newline();
     }
@@ -334,7 +293,7 @@ static void terminal_line(const char *text) {
 static void clear_terminal(void) {
     uint32_t bottom = terminal_bottom();
     if (bottom > TERM_TOP) {
-        fill_rect(0, TERM_TOP, (uint32_t)framebuffer->width, bottom - TERM_TOP, COLOR_BG);
+        fill_rect(0, TERM_TOP, (uint32_t)display_server_width(), bottom - TERM_TOP, COLOR_BG);
     }
     cursor_x = TERM_LEFT;
     cursor_y = TERM_TOP;
@@ -601,7 +560,7 @@ static int note_empty_slot(void) {
 }
 
 static void draw_editor_status(void) {
-    fill_rect(32u, 100u, (uint32_t)framebuffer->width - 64u, 34u, COLOR_BG);
+    fill_rect(32u, 100u, (uint32_t)display_server_width() - 64u, 34u, COLOR_BG);
     draw_text_at(32u, 100u, "DOCUMENT:", COLOR_MUTED, COLOR_BG);
     draw_text_at(112u, 100u, editor_name, COLOR_TEAL, COLOR_BG);
 
@@ -617,24 +576,24 @@ static void draw_editor_status(void) {
 
 static void draw_editor_cursor(void) {
     if (cursor_y + CELL_HEIGHT <= terminal_bottom()
-        && cursor_x + 7u <= (uint32_t)framebuffer->width) {
+        && cursor_x + 7u <= (uint32_t)display_server_width()) {
         fill_rect(cursor_x, cursor_y + CELL_HEIGHT - 3u, 7u, 2u, COLOR_TEAL);
     }
 }
 
 static void draw_editor_screen(void) {
-    fill_rect(0, 0, (uint32_t)framebuffer->width, (uint32_t)framebuffer->height, COLOR_BG);
-    fill_rect(0, 0, (uint32_t)framebuffer->width, 54u, COLOR_PANEL);
-    fill_rect(0, 52u, (uint32_t)framebuffer->width, 2u, COLOR_TEAL);
-    fill_rect(0, (uint32_t)framebuffer->height - FOOTER_HEIGHT,
-              (uint32_t)framebuffer->width, FOOTER_HEIGHT, COLOR_PANEL);
+    fill_rect(0, 0, (uint32_t)display_server_width(), (uint32_t)display_server_height(), COLOR_BG);
+    fill_rect(0, 0, (uint32_t)display_server_width(), 54u, COLOR_PANEL);
+    fill_rect(0, 52u, (uint32_t)display_server_width(), 2u, COLOR_TEAL);
+    fill_rect(0, (uint32_t)display_server_height() - FOOTER_HEIGHT,
+              (uint32_t)display_server_width(), FOOTER_HEIGHT, COLOR_PANEL);
 
     draw_text_at(32u, 18u, "NOVA OS", COLOR_WHITE, COLOR_PANEL);
     draw_text_at(112u, 18u, "TEXT STUDIO", COLOR_TEAL, COLOR_PANEL);
-    draw_text_at(32u, (uint32_t)framebuffer->height - 22u,
+    draw_text_at(32u, (uint32_t)display_server_height() - 22u,
                  "CTRL+S SAVE  |  CTRL+Q CLOSE  |  ESC CLOSE",
                  COLOR_MUTED, COLOR_PANEL);
-    fill_rect(32u, 138u, (uint32_t)framebuffer->width - 64u, 1u, COLOR_PANEL);
+    fill_rect(32u, 138u, (uint32_t)display_server_width() - 64u, 1u, COLOR_PANEL);
 
     draw_editor_status();
     cursor_x = TERM_LEFT;
@@ -765,6 +724,7 @@ static void show_help(void) {
     terminal_line("COLOR X   SET TEXT COLOR: WHITE, GREEN, BLUE, OR ORANGE");
     terminal_line("CLEAR     CLEAR THE SCREEN");
     terminal_line("REBOOT    RESTART THE COMPUTER");
+    terminal_line("DISPLAY   SHOW DISPLAY SERVER STATUS");
     terminal_line("HALT      STOP THE SYSTEM");
     text_color = COLOR_WHITE;
 }
@@ -789,9 +749,21 @@ static void execute_command(char *line) {
         text_color = COLOR_MUTED;
         terminal_line("NOVA OS IS A SMALL 64-BIT SCHOOL PROJECT.");
         terminal_line("LIMINE LOADS THE KERNEL, THEN THIS KERNEL DRAWS THE SCREEN.");
+        terminal_line("A KERNEL DISPLAY SERVER BUFFERS THE SCREEN.");
         terminal_line("THE PROMPT READS KEYS FROM A PS/2-COMPATIBLE KEYBOARD.");
         terminal_line("NOTES SAVE IN RAM AND RESET WHEN THE SYSTEM REBOOTS.");
         terminal_line("THERE IS NO DISK, NETWORK, OR MULTITASKING CODE YET.");
+        text_color = COLOR_WHITE;
+    } else if (text_equals(line, "DISPLAY")) {
+        text_color = COLOR_TEAL;
+        terminal_line("NOVA DISPLAY SERVER: ONLINE.");
+        text_color = COLOR_MUTED;
+        terminal_write("FRAMEBUFFER: ");
+        terminal_write_number(display_server_width());
+        terminal_put('X');
+        terminal_write_number(display_server_height());
+        terminal_put('\n');
+        terminal_line("ONE FULL-SCREEN CLIENT; DIRTY-REGION PRESENT.");
         text_color = COLOR_WHITE;
     } else if (text_starts_with(line, "ECHO ")) {
         terminal_line(line + 5);
@@ -1056,15 +1028,15 @@ static void handle_scancode(uint8_t code) {
 }
 
 static void draw_shell(void) {
-    fill_rect(0, 0, (uint32_t)framebuffer->width, (uint32_t)framebuffer->height, COLOR_BG);
-    fill_rect(0, 0, (uint32_t)framebuffer->width, 54u, COLOR_PANEL);
-    fill_rect(0, 52u, (uint32_t)framebuffer->width, 2u, COLOR_TEAL);
-    fill_rect(0, (uint32_t)framebuffer->height - FOOTER_HEIGHT,
-              (uint32_t)framebuffer->width, FOOTER_HEIGHT, COLOR_PANEL);
+    fill_rect(0, 0, (uint32_t)display_server_width(), (uint32_t)display_server_height(), COLOR_BG);
+    fill_rect(0, 0, (uint32_t)display_server_width(), 54u, COLOR_PANEL);
+    fill_rect(0, 52u, (uint32_t)display_server_width(), 2u, COLOR_TEAL);
+    fill_rect(0, (uint32_t)display_server_height() - FOOTER_HEIGHT,
+              (uint32_t)display_server_width(), FOOTER_HEIGHT, COLOR_PANEL);
 
     draw_text_at(32u, 18u, "NOVA OS", COLOR_WHITE, COLOR_PANEL);
     draw_text_at(112u, 18u, "A TINY 64-BIT OPERATING SYSTEM", COLOR_MUTED, COLOR_PANEL);
-    draw_text_at(32u, (uint32_t)framebuffer->height - 22u,
+    draw_text_at(32u, (uint32_t)display_server_height() - 22u,
                  "SCHOOL PROJECT  |  TYPE HELP  |  PS/2 KEYBOARD",
                  COLOR_MUTED, COLOR_PANEL);
 
@@ -1093,11 +1065,12 @@ void kmain(void) {
 
     framebuffer = framebuffer_request.response->framebuffers[0];
     if (framebuffer == NULL || framebuffer->memory_model != LIMINE_FRAMEBUFFER_RGB
-        || framebuffer->bpp != 32 || framebuffer->width < 320u || framebuffer->height < 240u) {
+        || framebuffer->bpp != 32 || framebuffer->width < 320u || framebuffer->height < 240u
+        || !display_server_init(framebuffer)) {
         halt_cpu();
     }
 
-    uint32_t width = (uint32_t)framebuffer->width;
+    uint32_t width = (uint32_t)display_server_width();
     input_limit = width > 112u ? (width - 112u) / CELL_WIDTH : 1u;
     if (input_limit >= INPUT_CAPACITY) input_limit = INPUT_CAPACITY - 1u;
 
@@ -1109,5 +1082,6 @@ void kmain(void) {
             handle_scancode(inb(0x60u));
         }
         update_snake_game();
+        display_server_present();
     }
 }
