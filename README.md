@@ -51,11 +51,12 @@ The script downloads the pinned Clang/LLD toolchain and PyCdlib into the local `
 | `SNEK` | Starts a simple Snake game; use the arrow keys or WASD to move |
 | `COLOR BLUE` | Changes the prompt text color; also accepts `GREEN`, `ORANGE`, and `WHITE` |
 | `DISPLAY` | Shows the display server state and framebuffer size |
+| `PCI` | Lists detected PCI devices with vendor, device, and class IDs |
 | `CLEAR` | Clears the prompt area |
 | `REBOOT` | Restarts the computer or virtual machine |
 | `HALT` | Stops the kernel; close the virtual machine to exit |
 
-The kernel display server keeps a software backbuffer and presents changed screen regions to Limine’s framebuffer. The shell, editor, and SNEK game share one full-screen display client because Nova OS does not have multitasking or inter-process communication yet. The kernel reads Set 1 scancodes from the PS/2 keyboard controller. Text Studio keeps up to eight named notes in RAM while Nova OS is running; notes reset on reboot because the kernel does not have a disk filesystem yet. Networking and multitasking are also not implemented.
+The kernel display server keeps a software backbuffer and presents changed screen regions to Limine’s framebuffer. The shell, editor, and SNEK game share one full-screen display client because Nova OS does not have multitasking or inter-process communication yet. The `PCI` command scans conventional PCI configuration space and displays device IDs; it does not initialize devices or provide drivers. The kernel reads Set 1 scancodes from the PS/2 keyboard controller. Text Studio keeps up to eight named notes in RAM while Nova OS is running; notes reset on reboot because the kernel does not have a disk filesystem yet. Networking and multitasking are also not implemented.
 
 In SNEK, eat the `@` apples to grow and earn points. The game ends if the snake hits a wall or itself. Press `R` to restart or `Q` to return to the terminal.
 
@@ -63,6 +64,7 @@ In SNEK, eat the `@` apples to grow and earn points. The game ends if the snake 
 
 - `src/kernel.c` — boot splash, shell, keyboard input, Text Studio, commands, and Snake game
 - `src/display_server.c` and `include/display_server.h` — buffered framebuffer output and dirty-region presentation
+- `src/pci.c` and `include/pci.h` — conventional PCI device inventory for future driver work
 - `src/linker.ld` — places the kernel where Limine expects it
 - `include/limine.h` — Limine boot protocol definitions
 - `include/std*.h` — small freestanding C headers used by the kernel

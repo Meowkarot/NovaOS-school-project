@@ -75,8 +75,8 @@ try {
         '-fno-vectorize', '-fno-slp-vectorize', '-nostdinc', '-Iinclude'
     )
     $ObjectFiles = @()
-    Write-Host 'Compiling the kernel and display server...'
-    foreach ($SourceFile in @('src/kernel.c', 'src/display_server.c')) {
+    Write-Host 'Compiling the kernel, display server, and PCI inventory...'
+    foreach ($SourceFile in @('src/kernel.c', 'src/display_server.c', 'src/pci.c')) {
         $ObjectFile = Join-Path $BuildDirectory ([System.IO.Path]::GetFileNameWithoutExtension($SourceFile) + '.o')
         $CompileArgs = $CommonCompileArgs + @('-c', $SourceFile, '-o', $ObjectFile)
         & $ClangExe @CompileArgs
