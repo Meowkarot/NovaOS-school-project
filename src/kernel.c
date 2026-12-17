@@ -5,6 +5,7 @@
 #include "display_server.h"
 #include "font8x8_basic.h"
 #include "limine.h"
+#include "pci.h"
 
 #define COLOR_BG       0x0b1220u
 #define COLOR_PANEL    0x131f32u
@@ -343,6 +344,59 @@ static void terminal_write_number(uint32_t value) {
     while (count > 0) {
         terminal_put(digits[--count]);
     }
+}
+
+static void terminal_write_hex(uint32_t value, uint8_t digits) {
+    static const char hex_digits[] = "0123456789ABCDEF";
+    for (uint8_t index = 0; index < digits; index++) {
+        uint8_t shift = (uint8_t)((digits - index - 1u) * 4u);
+        terminal_put(hex_digits[(value >> shift) & 0x0fu]);
+    }
+}
+
+static void show_pci_devices(void) {
+    uint32_t count = pci_scan();
+
+    text_color = COLOR_TEAL;
+    terminal_line("PCI DEVICE INVENTORY");
+    text_color = COLOR_MUTED;
+    terminal_write("FOUND: ");
+    terminal_write_number(count);
+    terminal_put('\n');
+
+    if (count == 0u) {
+        terminal_line("NO CONVENTIONAL PCI DEVICES FOUND.");
+        text_color = COLOR_WHITE;
+        return;
+    }
+
+    terminal_line("BDF      VENDOR:DEVICE  CLASS:SUBCLASS");
+    for (uint32_t index = 0; index < count; index++) {
+        const struct pci_device_info *device = pci_device_at(index);
+        if (device == 0) continue;
+
+        text_color = COLOR_WHITE;
+        terminal_write_hex(device->bus, 2u);
+        terminal_put(':');
+        terminal_write_hex(device->slot, 2u);
+        terminal_put('.');
+        terminal_write_hex(device->function, 1u);
+        terminal_put(' ');
+        terminal_write_hex(device->vendor_id, 4u);
+        terminal_put(':');
+        terminal_write_hex(device->device_id, 4u);
+        terminal_put(' ');
+        terminal_write_hex(device->class_code, 2u);
+        terminal_put(':');
+        terminal_write_hex(device->subclass, 2u);
+        terminal_put('\n');
+    }
+
+    if (pci_inventory_truncated()) {
+        text_color = COLOR_ORANGE;
+        terminal_line("INVENTORY LIMITED TO 128 DEVICES.");
+    }
+    text_color = COLOR_WHITE;
 }
 
 static bool snake_place_apple(void) {
@@ -722,6 +776,7 @@ static void show_help(void) {
     terminal_line("TYPE NAME SHOW A SAVED NOTE");
     terminal_line("SNEK      PLAY SNAKE");
     terminal_line("COLOR X   SET TEXT COLOR: WHITE, GREEN, BLUE, OR ORANGE");
+    terminal_line("PCI       LIST PCI DEVICES AND HARDWARE IDS");
     terminal_line("CLEAR     CLEAR THE SCREEN");
     terminal_line("REBOOT    RESTART THE COMPUTER");
     terminal_line("DISPLAY   SHOW DISPLAY SERVER STATUS");
@@ -751,6 +806,7 @@ static void execute_command(char *line) {
         terminal_line("LIMINE LOADS THE KERNEL, THEN THIS KERNEL DRAWS THE SCREEN.");
         terminal_line("A KERNEL DISPLAY SERVER BUFFERS THE SCREEN.");
         terminal_line("THE PROMPT READS KEYS FROM A PS/2-COMPATIBLE KEYBOARD.");
+        terminal_line("PCI LISTS DEVICES; IT DOES NOT LOAD DRIVERS.");
         terminal_line("NOTES SAVE IN RAM AND RESET WHEN THE SYSTEM REBOOTS.");
         terminal_line("THERE IS NO DISK, NETWORK, OR MULTITASKING CODE YET.");
         text_color = COLOR_WHITE;
@@ -765,6 +821,8 @@ static void execute_command(char *line) {
         terminal_put('\n');
         terminal_line("ONE FULL-SCREEN CLIENT; DIRTY-REGION PRESENT.");
         text_color = COLOR_WHITE;
+    } else if (text_equals(line, "PCI")) {
+        show_pci_devices();
     } else if (text_starts_with(line, "ECHO ")) {
         terminal_line(line + 5);
     } else if (text_equals(line, "ECHO")) {

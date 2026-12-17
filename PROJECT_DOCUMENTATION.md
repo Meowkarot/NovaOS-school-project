@@ -12,6 +12,8 @@ The project uses the basic layout of the official Limine C template as a startin
 
 The kernel display server owns a software backbuffer for the Limine framebuffer. The shell, Text Studio, and Snake game draw through the server; it tracks the changed screen area and copies that region to the display when a frame is ready. The kernel turns small bitmap letters into screen pixels, reads keyboard scan codes, and checks which command was typed. A small command loop runs continuously so it can respond to the keyboard and update the Snake game. The display server currently serves one full-screen kernel client because Nova OS does not yet have processes or inter-process communication.
 
+The `PCI` command reads conventional PCI configuration space and lists each detected device's bus, slot, function, vendor ID, device ID, and class. This is an inventory step for future drivers; it does not configure or start the devices.
+
 The build script compiles the C kernel into a file the computer can load, then a Python helper puts that file together with the UEFI boot files and boot menu into `NovaOS.iso`. The ISO is the ready-to-run image used by VirtualBox or a USB writing program.
 
 ## Languages and tools
@@ -40,6 +42,7 @@ At the command prompt, Nova OS accepts these commands:
 | `SNEK` | Starts the Snake game. |
 | `COLOR BLUE` | Changes the prompt text color. `GREEN`, `ORANGE`, and `WHITE` also work. |
 | `DISPLAY` | Shows the display server state and framebuffer size. |
+| `PCI` | Lists detected PCI devices and their hardware IDs. |
 | `CLEAR` | Clears the terminal area. |
 | `REBOOT` | Attempts to restart the virtual or physical computer. |
 | `HALT` | Stops the operating system. Close the virtual machine to exit. |
@@ -58,6 +61,7 @@ The kernel stores the position of each part of the snake in two small arrays: on
 
 - `src/kernel.c` is the main program. It reads keys, runs commands, and contains the Snake game.
 - `src/display_server.c` and `include/display_server.h` manage the shadow framebuffer and present dirty screen regions.
+- `src/pci.c` and `include/pci.h` scan conventional PCI configuration space for device IDs and class codes.
 - `src/linker.ld` tells the linker where to place the compiled kernel in memory.
 - `include/limine.h` contains definitions the kernel needs to communicate with Limine.
 - `include/font8x8_basic.h` contains the bitmap letters used by the terminal.
@@ -81,7 +85,7 @@ For VirtualBox, create a **Linux / Other Linux (64-bit)** virtual machine, enabl
 
 ## What it does not do yet
 
-Nova OS is intentionally small. It does not currently save files to a disk, connect to a network, run multiple programs at once, or support a mouse or sound. The display server is kernel-resident and has one full-screen client; user-space display clients will need process and IPC support first. Text editor notes are held in RAM only and do not survive reboot. Its keyboard input is designed for the PS/2-compatible keyboard emulation normally provided by VirtualBox.
+Nova OS is intentionally small. It does not currently save files to a disk, connect to a network, run multiple programs at once, or support a mouse or sound. The PCI command only inventories conventional PCI devices; the kernel does not yet include device drivers, a network stack, or audio support. The display server is kernel-resident and has one full-screen client; user-space display clients will need process and IPC support first. Text editor notes are held in RAM only and do not survive reboot. Its keyboard input is designed for the PS/2-compatible keyboard emulation normally provided by VirtualBox.
 
 ## References and credits
 
@@ -93,4 +97,4 @@ Nova OS is intentionally small. It does not currently save files to a disk, conn
 
 ## Short presentation summary
 
-Nova OS is a small 64-bit operating system project. Its kernel and display server are written mainly in C, and Limine starts the kernel using UEFI. The display server buffers the screen and presents changed regions for the shell, text editor, and `SNEK` game. The system shows a custom splash screen and keeps editor notes in RAM during the session. PowerShell builds the kernel on Windows, and a Python script packages the boot files into an ISO that can run in VirtualBox.
+Nova OS is a small 64-bit operating system project. Its kernel, display server, and PCI inventory are written mainly in C, and Limine starts the kernel using UEFI. The display server buffers the screen and presents changed regions for the shell, text editor, and `SNEK` game; the PCI command lists devices to support future driver work. PowerShell builds the kernel on Windows, and a Python script packages the boot files into an ISO that can run in VirtualBox.
